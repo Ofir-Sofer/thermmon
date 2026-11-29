@@ -1,0 +1,14 @@
+# Kernel module build output
+*.ko
+*.o
+*.mod
+*.mod.c
+*.cmd
+modules.order
+Module.symvers
+.tmp_versions/
+
+# Editor / tooling
+.vscode/
+.cache/
+compile_commands.json
