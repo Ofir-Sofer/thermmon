@@ -10,7 +10,12 @@ static struct class *dev_class;
 
 static int __init thermmon_init(void) 
 {
-
+    int alloc_res = alloc_chrdev_region(&dev_id, 0, 1, "thermmon");
+    if (alloc_res < 0) {
+        // error, kernel failed to asign device id
+        pr_err("thermmon:Kernel allocation failed: %d\n", alloc_res);
+        return alloc_res;
+    }
     pr_info("thermmon:loaded\n");
     return 0;
 }
@@ -18,6 +23,7 @@ static int __init thermmon_init(void)
 
 static void __exit thermmon_exit(void) 
 {
+    unregister_chrdev_region(dev_id, 1);
     pr_info("thermmon:unloaded\n");
 }
 
