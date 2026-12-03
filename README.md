@@ -11,12 +11,14 @@ Work in progress.
 
 Working:
 - Dynamic allocation of a character device number
-- Character device (`cdev`) registration with a stub `read`
-- Clean load/unload
+- Character device (`cdev`) registration
+- Clean load/unload, with error unwinding on every init step
 - Automatic `/dev/thermmon` node creation (device class)
+- `read` returns the temperature as plain text in millidegrees Celsius
+  (for example `25000` means 25.000 C), using a fixed fake value for now
 
 Planned:
-- A real `read` that returns a temperature
+- Replace the fake value with a real reading
 - A custom DS18B20 1-Wire driver (not based on the kernel's `w1` drivers)
 - Additional temperature sources (CPU, disk)
 
@@ -30,6 +32,7 @@ Requires the kernel headers for the running kernel.
 
     sudo insmod thermmon.ko
     grep thermmon /proc/devices
+    cat /dev/thermmon
     sudo dmesg | tail
     sudo rmmod thermmon
 
