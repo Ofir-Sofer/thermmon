@@ -8,6 +8,7 @@
 #include <linux/cdev.h>
 #include <linux/device.h>
 #include <linux/err.h>
+#include <linux/string.h>
 
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
@@ -20,7 +21,13 @@ static struct class *thermmon_class;
 static ssize_t thermmon_read(struct file *f, char __user *buffer,
 			     size_t buffer_size, loff_t *pos)
 {
-	return 0;
+	const char *meas;
+	size_t msg_len;
+
+	meas = "25000\n";
+	msg_len = strlen(meas);
+
+	return simple_read_from_buffer(buffer, buffer_size, pos, meas, msg_len);
 }
 
 static const struct file_operations thermmon_fops = {
