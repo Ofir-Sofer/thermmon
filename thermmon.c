@@ -8,31 +8,16 @@
 #include <linux/cdev.h>
 #include <linux/device.h>
 
+#define THERMMON_DEV_COUNT 1
+#define THERMMON_FIRST_MINOR 0
+#define THERMMON_NAME "thermmon"
+
 static dev_t thermmon_dev;
 static struct cdev thermmon_cdev;
 static struct class *thermmon_class;
 
-static int __init thermmon_init(void)
-{
-	int alloc_res = alloc_chrdev_region(&thermmon_dev, 0, 1, "thermmon");
-
-	if (alloc_res < 0) {
-		/* error, kernel failed to assign device id */
-		pr_err("Kernel allocation failed: %d\n", alloc_res);
-		return alloc_res;
-	}
-	pr_info("loaded\n");
-	return 0;
-}
-
-
-static void __exit thermmon_exit(void)
-{
-	unregister_chrdev_region(thermmon_dev, 1);
-	pr_info("unloaded\n");
-}
-
-static ssize_t thermmon_read(struct file *f, char __user *buffer, size_t buffer_size, loff_t *pos)
+static ssize_t thermmon_read(struct file *f, char __user *buffer,
+			     size_t buffer_size, loff_t *pos)
 {
 	return 0;
 }
@@ -42,6 +27,35 @@ static const struct file_operations thermmon_fops = {
 	.read = thermmon_read,
 };
 
+static int __init thermmon_init(void)
+{
+	int alloc_res, add_res;
+
+	alloc_res = alloc_chrdev_region(&thermmon_dev, THERMMON_FIRST_MINOR,
+					THERMMON_DEV_COUNT, THERMMON_NAME);
+	if (alloc_res < 0) {
+		pr_err("alloc_chrdev_region failed: %d\n", alloc_res);
+		return alloc_res;
+	}
+
+	cdev_init(&thermmon_cdev, &thermmon_fops);
+	add_res = cdev_add(&thermmon_cdev, thermmon_dev, THERMMON_DEV_COUNT);
+	if (add_res < 0) {
+		pr_err("cdev_add failed: %d\n", add_res);
+		unregister_chrdev_region(thermmon_dev, THERMMON_DEV_COUNT);
+		return add_res;
+	}
+
+	pr_info("loaded\n");
+	return 0;
+}
+
+static void __exit thermmon_exit(void)
+{
+	cdev_del(&thermmon_cdev);
+	unregister_chrdev_region(thermmon_dev, THERMMON_DEV_COUNT);
+	pr_info("unloaded\n");
+}
 
 module_init(thermmon_init);
 module_exit(thermmon_exit);
