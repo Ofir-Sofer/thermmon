@@ -13,9 +13,9 @@ Working:
 - Dynamic allocation of a character device number
 - Character device (`cdev`) registration with a stub `read`
 - Clean load/unload
+- Automatic `/dev/thermmon` node creation (device class)
 
 Planned:
-- Automatic `/dev/thermmon` node creation (device class)
 - A real `read` that returns a temperature
 - A custom DS18B20 1-Wire driver (not based on the kernel's `w1` drivers)
 - Additional temperature sources (CPU, disk)
@@ -33,10 +33,11 @@ Requires the kernel headers for the running kernel.
     sudo dmesg | tail
     sudo rmmod thermmon
 
-Until the device class is added, create the device node by hand using the
-major number shown in `/proc/devices`:
+The device node `/dev/thermmon` is created automatically. To make it readable
+by non-root users, install the udev rule:
 
-    sudo mknod /dev/thermmon c <major> 0
+    sudo cp udev/99-thermmon.rules /etc/udev/rules.d/
+    sudo udevadm control --reload
 
 ## Tested on
 
