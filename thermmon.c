@@ -13,21 +13,32 @@
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
 #define THERMMON_NAME "thermmon"
+#define THERMMON_FAKE_TEMP_MC 25000
 
 static dev_t thermmon_dev;
 static struct cdev thermmon_cdev;
 static struct class *thermmon_class;
 
+static int thermmon_read_temp_mc(int *meas)
+{
+	*meas = THERMMON_FAKE_TEMP_MC;
+	return 0;
+}
+
 static ssize_t thermmon_read(struct file *f, char __user *buffer,
 			     size_t buffer_size, loff_t *pos)
 {
-	const char *meas;
-	size_t msg_len;
+	int msg_len, temp_mc, ret_val;
+	char buf[16];
 
-	meas = "25000\n";
-	msg_len = strlen(meas);
+	ret_val = thermmon_read_temp_mc(&temp_mc);
+	if (ret_val != 0) {
+		pr_err("thermmon_read_temp_mc failed:%d\n", ret_val);
+		return ret_val;
+	}
+	msg_len = scnprintf(buf, sizeof(buf), "%d\n", temp_mc);
 
-	return simple_read_from_buffer(buffer, buffer_size, pos, meas, msg_len);
+	return simple_read_from_buffer(buffer, buffer_size, pos, buf, msg_len);
 }
 
 static const struct file_operations thermmon_fops = {
