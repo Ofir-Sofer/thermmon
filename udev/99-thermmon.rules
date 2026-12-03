@@ -1,0 +1,1 @@
+KERNEL=="thermmon", MODE="0444"

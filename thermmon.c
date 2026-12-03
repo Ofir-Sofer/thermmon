@@ -7,6 +7,7 @@
 #include <linux/fs.h>
 #include <linux/cdev.h>
 #include <linux/device.h>
+#include <linux/err.h>
 
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
@@ -29,29 +30,54 @@ static const struct file_operations thermmon_fops = {
 
 static int __init thermmon_init(void)
 {
-	int alloc_res, add_res;
+	int res;
+	struct device *dev;
 
-	alloc_res = alloc_chrdev_region(&thermmon_dev, THERMMON_FIRST_MINOR,
-					THERMMON_DEV_COUNT, THERMMON_NAME);
-	if (alloc_res < 0) {
-		pr_err("alloc_chrdev_region failed: %d\n", alloc_res);
-		return alloc_res;
+	res = alloc_chrdev_region(&thermmon_dev, THERMMON_FIRST_MINOR,
+				  THERMMON_DEV_COUNT, THERMMON_NAME);
+	if (res < 0) {
+		pr_err("alloc_chrdev_region failed: %d\n", res);
+		return res;
 	}
 
 	cdev_init(&thermmon_cdev, &thermmon_fops);
-	add_res = cdev_add(&thermmon_cdev, thermmon_dev, THERMMON_DEV_COUNT);
-	if (add_res < 0) {
-		pr_err("cdev_add failed: %d\n", add_res);
-		unregister_chrdev_region(thermmon_dev, THERMMON_DEV_COUNT);
-		return add_res;
+	res = cdev_add(&thermmon_cdev, thermmon_dev, THERMMON_DEV_COUNT);
+	if (res < 0) {
+		pr_err("cdev_add failed: %d\n", res);
+		goto err_unregister_region;
+	}
+
+	thermmon_class = class_create(THERMMON_NAME);
+	if (IS_ERR(thermmon_class)) {
+		res = PTR_ERR(thermmon_class);
+		pr_err("class_create failed: %d\n", res);
+		goto err_cdev_del;
+	}
+
+	dev = device_create(thermmon_class, NULL, thermmon_dev,
+			    NULL, THERMMON_NAME);
+	if (IS_ERR(dev)) {
+		res = PTR_ERR(dev);
+		pr_err("device_create failed: %d\n", res);
+		goto err_class_destroy;
 	}
 
 	pr_info("loaded\n");
 	return 0;
+
+err_class_destroy:
+	class_destroy(thermmon_class);
+err_cdev_del:
+	cdev_del(&thermmon_cdev);
+err_unregister_region:
+	unregister_chrdev_region(thermmon_dev, THERMMON_DEV_COUNT);
+	return res;
 }
 
 static void __exit thermmon_exit(void)
 {
+	device_destroy(thermmon_class, thermmon_dev);
+	class_destroy(thermmon_class);
 	cdev_del(&thermmon_cdev);
 	unregister_chrdev_region(thermmon_dev, THERMMON_DEV_COUNT);
 	pr_info("unloaded\n");
