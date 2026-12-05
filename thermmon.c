@@ -9,15 +9,70 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/string.h>
+#include <linux/bits.h>
 
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
 #define THERMMON_NAME "thermmon"
 #define THERMMON_FAKE_TEMP_MC 25000
 
+/**
+ * struct thermmon_comm_ops - bit-level access to the 1-Wire bus
+ * @reset: Send a reset pulse and wait for the presence pulse. Returns 0 if
+ *   a device answered, or a negative errno (for example -ENODEV) if not.
+ * @write_bit: Write a single bit (0 or 1) to the bus. Returns 0 on success,
+ *   or a negative errno.
+ * @read_bit: Read a single bit from the bus. Returns the bit (0 or 1), or a
+ *   negative errno on failure.
+ *
+ * Every callback receives the opaque @context pointer that belongs to the
+ * implementation, for example the GPIO handle of the real bus, or the state of
+ * a simulated sensor. Callers pass it back unchanged and never look inside it.
+ *
+ * All timing is handled inside the implementation, so callers only deal in
+ * bits.
+ */
+struct thermmon_comm_ops {
+	int (*reset)(void *context);
+	int (*write_bit)(void *context, int bit);
+	int (*read_bit)(void *context);
+};
+
 static dev_t thermmon_dev;
 static struct cdev thermmon_cdev;
 static struct class *thermmon_class;
+
+static int thermmon_read_byte(const struct thermmon_comm_ops *ops,
+			      void *context)
+{
+	int i, bit, res = 0;
+
+	for (i = 0; i < BITS_PER_BYTE; i++) {
+		bit = ops->read_bit(context);
+		if (bit < 0) {
+			pr_err("read_bit failed: %d\n", bit);
+			return bit;
+		}
+		res |= (bit << i);
+	}
+	return res;
+}
+
+static int thermmon_write_byte(const struct thermmon_comm_ops *ops,
+			       void *context, int byte)
+{
+	int i, bit, ret;
+
+	for (i = 0; i < BITS_PER_BYTE; i++) {
+		bit = (byte >> i) & 1;
+		ret = ops->write_bit(context, bit);
+		if (ret < 0) {
+			pr_err("write_bit failed: %d\n", ret);
+			return ret;
+		}
+	}
+	return 0;
+}
 
 static int thermmon_read_temp_mc(int *meas)
 {
