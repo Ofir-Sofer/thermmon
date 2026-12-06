@@ -6,8 +6,6 @@
 
 #include "thermmon.h"
 
-static struct thermmon_fake thermmon_fake_dev;
-
 /**
  * enum thermmon_fake_stage - what the simulated sensor expects next
  * @THERMMON_FAKE_ROM_CMD: waiting for a ROM command (after a reset)
@@ -35,6 +33,8 @@ struct thermmon_fake {
 	int rx_bits;
 	int tx_bit;
 };
+
+static struct thermmon_fake thermmon_fake_dev;
 
 static const u8 thermmon_fake_data[THERMMON_SCRATCHPAD_SIZE - 1] = {
 	0x91, 0x01, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10,
