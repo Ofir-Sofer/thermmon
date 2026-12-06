@@ -11,11 +11,11 @@
 #include <linux/string.h>
 #include <linux/bits.h>
 #include <linux/delay.h>
+#include <linux/mutex.h>
 
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
 #define THERMMON_NAME "thermmon"
-#define THERMMON_FAKE_TEMP_MC 25000
 #define THERMMON_CRC8_POLY_REFLECTED 0x8C
 #define THERMMON_SKIP_ROM 0xCC
 #define THERMMON_CONVERT_T 0x44
@@ -79,6 +79,7 @@ static struct class *thermmon_class;
 static const struct thermmon_comm_ops *thermmon_ops;
 static void *thermmon_ctx;
 static struct thermmon_fake thermmon_fake_dev;
+static DEFINE_MUTEX(thermmon_lock);
 
 static int thermmon_read_byte(const struct thermmon_comm_ops *ops,
 			      void *context)
@@ -282,9 +283,15 @@ static ssize_t thermmon_read(struct file *f, char __user *buffer,
 	int msg_len, temp_mc, ret_val;
 	char buf[16];
 
+	if (*pos > 0)
+		return 0;
 	if (!thermmon_ops)
 		return -ENODEV;
+	ret_val = mutex_lock_interruptible(&thermmon_lock);
+	if (ret_val)
+		return ret_val;
 	ret_val = thermmon_read_temp_mc(thermmon_ops, thermmon_ctx, &temp_mc);
+	mutex_unlock(&thermmon_lock);
 	if (ret_val != 0) {
 		pr_err("thermmon_read_temp_mc failed:%d\n", ret_val);
 		return ret_val;
