@@ -11,7 +11,7 @@
 				compatible = "ofir,thermmon";
 				pinctrl-names = "default";
 				pinctrl-0 = <&thermmon_pins>;
-				data-gpios = <&gpio 4 2>;
+				data-gpios = <&gpio 4 6>;
 				status = "okay";
 			};
 		};

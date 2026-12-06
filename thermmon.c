@@ -15,6 +15,7 @@
 #include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/gpio/consumer.h>
+#include <linux/irqflags.h>
 
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
@@ -25,6 +26,17 @@
 #define THERMMON_CONVERT_MS 750
 #define THERMMON_READ_SCRATCHPAD 0xBE
 #define THERMMON_SCRATCHPAD_SIZE 9
+
+/* 1-Wire standard-speed slot timings in microseconds (Maxim AN126) */
+#define THERMMON_T_A_US 6	/* write 1 / read: initial low pulse */
+#define THERMMON_T_B_US 64	/* write 1: release time */
+#define THERMMON_T_C_US 60	/* write 0: low time */
+#define THERMMON_T_D_US 10	/* write 0: release time */
+#define THERMMON_T_E_US 9	/* read: wait before sampling */
+#define THERMMON_T_F_US 55	/* read: rest of the slot */
+#define THERMMON_T_H_US 480	/* reset: low pulse */
+#define THERMMON_T_I_US 70	/* reset: wait before sampling presence */
+#define THERMMON_T_J_US 410	/* reset: rest of the slot */
 
 /**
  * struct thermmon_comm_ops - bit-level access to the 1-Wire bus
@@ -74,6 +86,14 @@ struct thermmon_fake {
 	u8 rx_byte;
 	int rx_bits;
 	int tx_bit;
+};
+
+/**
+ * struct thermmon_gpio - state of the real 1-Wire bus on a GPIO pin
+ * @data: the open-drain GPIO line connected to the sensor's DATA wire
+ */
+struct thermmon_gpio {
+	struct gpio_desc *data;
 };
 
 static dev_t thermmon_dev;
@@ -157,6 +177,69 @@ static void thermmon_fake_init(struct thermmon_fake *fake)
 	fake->rx_bits = 0;
 	fake->tx_bit = 0;
 }
+
+static int thermmon_gpio_reset(void *context)
+{
+	struct thermmon_gpio *gpio = context;
+	int presence;
+
+	gpiod_set_value(gpio->data, 0);
+	udelay(THERMMON_T_H_US);
+	gpiod_set_value(gpio->data, 1);
+	udelay(THERMMON_T_I_US);
+	presence = gpiod_get_value(gpio->data);
+	udelay(THERMMON_T_J_US);
+	if (presence < 0) {
+		pr_err("gpiod_get_value failed: %d\n", presence);
+		return presence;
+	}
+	if (presence)
+		return -ENODEV;
+	return 0;
+}
+
+static int thermmon_gpio_write_bit(void *context, int bit)
+{
+	struct thermmon_gpio *gpio = context;
+	unsigned long flags;
+
+	local_irq_save(flags);
+	gpiod_set_value(gpio->data, 0);
+	if (bit) {
+		udelay(THERMMON_T_A_US);
+		gpiod_set_value(gpio->data, 1);
+		udelay(THERMMON_T_B_US);
+	} else {
+		udelay(THERMMON_T_C_US);
+		gpiod_set_value(gpio->data, 1);
+		udelay(THERMMON_T_D_US);
+	}
+	local_irq_restore(flags);
+	return 0;
+}
+
+static int thermmon_gpio_read_bit(void *context)
+{
+	struct thermmon_gpio *gpio = context;
+	unsigned long flags;
+	int val;
+
+	local_irq_save(flags);
+	gpiod_set_value(gpio->data, 0);
+	udelay(THERMMON_T_A_US);
+	gpiod_set_value(gpio->data, 1);
+	udelay(THERMMON_T_E_US);
+	val = gpiod_get_value(gpio->data);
+	udelay(THERMMON_T_F_US);
+	local_irq_restore(flags);
+	return val;
+}
+
+static const struct thermmon_comm_ops thermmon_gpio_ops = {
+	.reset = thermmon_gpio_reset,
+	.write_bit = thermmon_gpio_write_bit,
+	.read_bit = thermmon_gpio_read_bit,
+};
 
 static int thermmon_fake_reset(void *context)
 {
@@ -313,6 +396,7 @@ static int thermmon_probe(struct platform_device *pdev)
 {
 	struct gpio_desc *data;
 	int res;
+	struct thermmon_gpio *gpio;
 	struct device *dev;
 
 	data = devm_gpiod_get(&pdev->dev, "data", GPIOD_OUT_HIGH_OPEN_DRAIN);
@@ -322,9 +406,12 @@ static int thermmon_probe(struct platform_device *pdev)
 		return res;
 	}
 	pr_info("pin received\n");
-	thermmon_fake_init(&thermmon_fake_dev);
-	thermmon_ops = &thermmon_fake_ops;
-	thermmon_ctx = &thermmon_fake_dev;
+	gpio = devm_kzalloc(&pdev->dev, sizeof(*gpio), GFP_KERNEL);
+	if (!gpio)
+		return -ENOMEM;
+	gpio->data = data;
+	thermmon_ops = &thermmon_gpio_ops;
+	thermmon_ctx = gpio;
 	res = alloc_chrdev_region(&thermmon_dev, THERMMON_FIRST_MINOR,
 				  THERMMON_DEV_COUNT, THERMMON_NAME);
 	if (res < 0) {

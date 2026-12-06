@@ -11,4 +11,5 @@ Module.symvers
 # Editor / tooling
 .vscode/
 .cache/
-compile_commands.json*.dtbo
+compile_commands.json*
+*.dtbo
