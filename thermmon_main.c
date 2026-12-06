@@ -8,7 +8,6 @@
 #include <linux/cdev.h>
 #include <linux/device.h>
 #include <linux/err.h>
-#include <linux/string.h>
 #include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>

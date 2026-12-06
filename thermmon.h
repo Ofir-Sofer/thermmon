@@ -32,9 +32,31 @@ struct thermmon_comm_ops {
 	int (*read_bit)(void *context);
 };
 
+/**
+ * thermmon_crc8 - compute the Dallas/Maxim CRC-8 of a buffer
+ * @crc_data: bytes to process
+ * @data_length: number of bytes in @crc_data
+ *
+ * Uses the polynomial x^8 + x^5 + x^4 + 1, processed LSB first, with an
+ * initial value of 0. Running it over a block that ends with its own CRC
+ * yields 0, which is how a received scratchpad is validated.
+ *
+ * Return: the CRC-8 of @crc_data.
+ */
 u8 thermmon_crc8(const u8 *crc_data, size_t data_length);
 
 extern const struct thermmon_comm_ops thermmon_fake_ops;
+
+/**
+ * thermmon_fake_init - reset the simulated DS18B20
+ *
+ * Loads the canned scratchpad, computes its CRC and puts the simulated sensor
+ * in its initial state, as after a bus reset. There is a single simulated
+ * sensor, so calling this again resets it.
+ *
+ * Return: the context to pass, together with &thermmon_fake_ops, to the
+ * thermmon_comm_ops callbacks.
+ */
 void *thermmon_fake_init(void);
 
 #endif /* _THERMMON_H */
