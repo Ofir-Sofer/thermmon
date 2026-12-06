@@ -74,6 +74,14 @@ static int thermmon_write_byte(const struct thermmon_comm_ops *ops,
 	return 0;
 }
 
+static int thermmon_raw_to_mc(u8 low_byte, u8 high_byte)
+{
+	s16 combined;
+
+	combined = (s16)((high_byte << 8) | low_byte);
+	return combined * 125 / 2;
+}
+
 static int thermmon_read_temp_mc(int *meas)
 {
 	*meas = THERMMON_FAKE_TEMP_MC;
