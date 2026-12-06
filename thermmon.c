@@ -15,6 +15,7 @@
 #define THERMMON_FIRST_MINOR 0
 #define THERMMON_NAME "thermmon"
 #define THERMMON_FAKE_TEMP_MC 25000
+#define THERMMON_CRC8_POLY_REFLECTED 0x8C
 
 /**
  * struct thermmon_comm_ops - bit-level access to the 1-Wire bus
@@ -80,6 +81,25 @@ static int thermmon_raw_to_mc(u8 low_byte, u8 high_byte)
 
 	combined = (s16)((high_byte << 8) | low_byte);
 	return combined * 125 / 2;
+}
+
+static u8 thermmon_crc8(const u8 *crc_data, size_t data_length)
+{
+	size_t i, j, lowest_bit;
+
+	u8 reg = 0;
+
+	for (i = 0; i < data_length; i++) {
+		reg ^= crc_data[i];
+		for (j = 0; j < BITS_PER_BYTE; j++) {
+			lowest_bit = reg & 1;
+			reg >>= 1;
+			if (lowest_bit)
+				reg ^= THERMMON_CRC8_POLY_REFLECTED;
+		}
+	}
+
+	return reg;
 }
 
 static int thermmon_read_temp_mc(int *meas)
