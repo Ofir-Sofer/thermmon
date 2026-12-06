@@ -23,13 +23,12 @@ Working:
   does not depend on the hardware
 - Real bit-banged 1-Wire implementation on an open-drain GPIO line
   (`udelay` timings, interrupts disabled during each time slot)
-- A simulated DS18B20 implementing the same abstraction (kept in the source
-  for testing; not currently selected)
+- A simulated DS18B20 implementing the same abstraction, for testing without
+  hardware (`insmod thermmon.ko use_fake=1`)
 - Reads are serialised with a mutex, since the bus allows one transaction at
   a time
 
 Planned:
-- Move the simulated sensor to its own file and make it selectable
 - Additional temperature sources (CPU, disk)
 
 ## Design
@@ -39,9 +38,16 @@ Planned:
         -> thermmon_read_byte / thermmon_write_byte
           -> thermmon_comm_ops         reset / write_bit / read_bit
 
-Only the bottom layer talks to hardware. `thermmon_probe()` selects it: the
-GPIO implementation on the Pi. The GPIO line comes from the device tree
-(`data-gpios`), so the pin is configuration rather than code.
+Only the bottom layer talks to hardware. By default `thermmon_probe()` selects
+the GPIO implementation when the device tree overlay binds. The GPIO line comes
+from the device tree (`data-gpios`), so the pin is configuration rather than
+code. With `use_fake=1` the module skips the platform driver and runs on the
+simulated sensor instead.
+
+Source layout:
+- `thermmon_main.c`: driver, character device and the GPIO bus
+- `thermmon_fake.c`: the simulated sensor
+- `thermmon.h`: the interface shared between them
 
 The CRC-8 is implemented in the module on purpose. The kernel's
 `<linux/crc8.h>` library needs `CONFIG_CRC8`, which is not enabled in every
@@ -77,6 +83,11 @@ The kernel's own 1-Wire driver must not use the same pin. Remove
 
 A read takes about 0.75 s, the DS18B20 conversion time at 12-bit resolution.
 
+To run without hardware or a device tree overlay (for example in a VM):
+
+    sudo insmod thermmon.ko use_fake=1
+    cat /dev/thermmon
+
 The device node `/dev/thermmon` is created automatically. To make it readable
 by non-root users, install the udev rule:
 
@@ -86,8 +97,8 @@ by non-root users, install the udev rule:
 ## Tested on
 
 Raspberry Pi 5 with Raspberry Pi OS (kernel 6.18.33+rpt-rpi-2712) and a real
-DS18B20. The sensor logic was first developed against the simulated sensor on
-a Debian 13 VM (Linux 6.18).
+DS18B20. The simulated sensor was first used on a Debian 13 VM (Linux 6.18)
+and also runs on the Pi with `use_fake=1`.
 
 ## License
 
