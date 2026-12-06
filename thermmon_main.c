@@ -15,6 +15,7 @@
 #include <linux/of.h>
 #include <linux/gpio/consumer.h>
 #include <linux/irqflags.h>
+#include <linux/moduleparam.h>
 
 #include "thermmon.h"
 
@@ -363,7 +364,31 @@ static struct platform_driver thermmon_driver = {
 		.of_match_table = thermmon_of_match,
 	},
 };
-module_platform_driver(thermmon_driver);
+
+static bool use_fake;
+module_param(use_fake, bool, 0444);
+MODULE_PARM_DESC(use_fake,
+		 "Use the simulated sensor instead of the real one (for testing)");
+
+static int __init thermmon_init(void)
+{
+	if (use_fake)
+		return thermmon_chardev_create(&thermmon_fake_ops,
+					       thermmon_fake_init());
+
+	return platform_driver_register(&thermmon_driver);
+}
+
+static void __exit thermmon_exit(void)
+{
+	if (use_fake)
+		thermmon_chardev_destroy();
+	else
+		platform_driver_unregister(&thermmon_driver);
+}
+
+module_init(thermmon_init);
+module_exit(thermmon_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Ofir");
