@@ -1,5 +1,5 @@
 obj-m := thermmon.o
-thermmon-y := thermmon_main.o
+thermmon-y := thermmon_main.o thermmon_fake.o
 
 all:
 	$(MAKE) -C /lib/modules/$(shell uname -r)/build M=$(PWD) modules
