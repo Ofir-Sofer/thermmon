@@ -17,15 +17,13 @@
 #include <linux/gpio/consumer.h>
 #include <linux/irqflags.h>
 
+#include "thermmon.h"
+
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
 #define THERMMON_NAME "thermmon"
 #define THERMMON_CRC8_POLY_REFLECTED 0x8C
-#define THERMMON_SKIP_ROM 0xCC
-#define THERMMON_CONVERT_T 0x44
 #define THERMMON_CONVERT_MS 750
-#define THERMMON_READ_SCRATCHPAD 0xBE
-#define THERMMON_SCRATCHPAD_SIZE 9
 
 /* 1-Wire standard-speed slot timings in microseconds (Maxim AN126) */
 #define THERMMON_T_A_US 6	/* write 1 / read: initial low pulse */
@@ -37,56 +35,6 @@
 #define THERMMON_T_H_US 480	/* reset: low pulse */
 #define THERMMON_T_I_US 70	/* reset: wait before sampling presence */
 #define THERMMON_T_J_US 410	/* reset: rest of the slot */
-
-/**
- * struct thermmon_comm_ops - bit-level access to the 1-Wire bus
- * @reset: Send a reset pulse and wait for the presence pulse. Returns 0 if
- *   a device answered, or a negative errno (for example -ENODEV) if not.
- * @write_bit: Write a single bit (0 or 1) to the bus. Returns 0 on success,
- *   or a negative errno.
- * @read_bit: Read a single bit from the bus. Returns the bit (0 or 1), or a
- *   negative errno on failure.
- *
- * Every callback receives the opaque @context pointer that belongs to the
- * implementation, for example the GPIO handle of the real bus, or the state of
- * a simulated sensor. Callers pass it back unchanged and never look inside it.
- *
- * All timing is handled inside the implementation, so callers only deal in
- * bits.
- */
-struct thermmon_comm_ops {
-	int (*reset)(void *context);
-	int (*write_bit)(void *context, int bit);
-	int (*read_bit)(void *context);
-};
-
-/**
- * enum thermmon_fake_stage - what the simulated sensor expects next
- * @THERMMON_FAKE_ROM_CMD: waiting for a ROM command (after a reset)
- * @THERMMON_FAKE_FUNC_CMD: waiting for a function command
- * @THERMMON_FAKE_SENDING: sending the scratchpad to the reader
- */
-enum thermmon_fake_stage {
-	THERMMON_FAKE_ROM_CMD,
-	THERMMON_FAKE_FUNC_CMD,
-	THERMMON_FAKE_SENDING,
-};
-
-/**
- * struct thermmon_fake - state of a simulated DS18B20
- * @scratchpad: the 9 bytes the sensor returns, the last one being the CRC
- * @stage: what the sensor expects next
- * @rx_byte: command byte being assembled from written bits (LSB first)
- * @rx_bits: number of bits of @rx_byte received so far
- * @tx_bit: index of the next scratchpad bit to send (0 to 71)
- */
-struct thermmon_fake {
-	u8 scratchpad[THERMMON_SCRATCHPAD_SIZE];
-	enum thermmon_fake_stage stage;
-	u8 rx_byte;
-	int rx_bits;
-	int tx_bit;
-};
 
 /**
  * struct thermmon_gpio - state of the real 1-Wire bus on a GPIO pin
@@ -101,7 +49,6 @@ static struct cdev thermmon_cdev;
 static struct class *thermmon_class;
 static const struct thermmon_comm_ops *thermmon_ops;
 static void *thermmon_ctx;
-static struct thermmon_fake thermmon_fake_dev;
 static DEFINE_MUTEX(thermmon_lock);
 
 static int thermmon_read_byte(const struct thermmon_comm_ops *ops,
@@ -144,7 +91,7 @@ static int thermmon_raw_to_mc(u8 low_byte, u8 high_byte)
 	return combined * 125 / 2;
 }
 
-static u8 thermmon_crc8(const u8 *crc_data, size_t data_length)
+u8 thermmon_crc8(const u8 *crc_data, size_t data_length)
 {
 	size_t i, j, lowest_bit;
 
@@ -161,21 +108,6 @@ static u8 thermmon_crc8(const u8 *crc_data, size_t data_length)
 	}
 
 	return reg;
-}
-
-static const u8 thermmon_fake_data[THERMMON_SCRATCHPAD_SIZE - 1] = {
-	0x91, 0x01, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10,
-};
-
-static void thermmon_fake_init(struct thermmon_fake *fake)
-{
-	memcpy(fake->scratchpad, thermmon_fake_data, sizeof(thermmon_fake_data));
-	fake->scratchpad[THERMMON_SCRATCHPAD_SIZE - 1] =
-		thermmon_crc8(fake->scratchpad, THERMMON_SCRATCHPAD_SIZE - 1);
-	fake->stage = THERMMON_FAKE_ROM_CMD;
-	fake->rx_byte = 0;
-	fake->rx_bits = 0;
-	fake->tx_bit = 0;
 }
 
 static int thermmon_gpio_reset(void *context)
@@ -239,74 +171,6 @@ static const struct thermmon_comm_ops thermmon_gpio_ops = {
 	.reset = thermmon_gpio_reset,
 	.write_bit = thermmon_gpio_write_bit,
 	.read_bit = thermmon_gpio_read_bit,
-};
-
-static int thermmon_fake_reset(void *context)
-{
-	struct thermmon_fake *fake = context;
-
-	fake->stage = THERMMON_FAKE_ROM_CMD;
-	fake->rx_byte = 0;
-	fake->rx_bits = 0;
-	fake->tx_bit = 0;
-	return 0;
-}
-
-static int thermmon_fake_write_bit(void *context, int bit)
-{
-	struct thermmon_fake *fake = context;
-	u8 cmd;
-
-	fake->rx_byte |= (bit & 1) << fake->rx_bits;
-	fake->rx_bits++;
-	if (fake->rx_bits < BITS_PER_BYTE)
-		return 0;
-
-	cmd = fake->rx_byte;
-	fake->rx_byte = 0;
-	fake->rx_bits = 0;
-
-	switch (fake->stage) {
-	case THERMMON_FAKE_ROM_CMD:
-		if (cmd != THERMMON_SKIP_ROM)
-			return -EINVAL;
-		fake->stage = THERMMON_FAKE_FUNC_CMD;
-		return 0;
-	case THERMMON_FAKE_FUNC_CMD:
-		if (cmd == THERMMON_CONVERT_T)
-			return 0;
-		if (cmd != THERMMON_READ_SCRATCHPAD)
-			return -EINVAL;
-		fake->stage = THERMMON_FAKE_SENDING;
-		fake->tx_bit = 0;
-		return 0;
-	case THERMMON_FAKE_SENDING:
-		break;
-	}
-	return -EINVAL;
-}
-
-static int thermmon_fake_read_bit(void *context)
-{
-	struct thermmon_fake *fake = context;
-	u8 byte;
-	int bit;
-
-	if (fake->stage != THERMMON_FAKE_SENDING)
-		return -EIO;
-	if (fake->tx_bit >= THERMMON_SCRATCHPAD_SIZE * BITS_PER_BYTE)
-		return -EIO;
-
-	byte = fake->scratchpad[fake->tx_bit / BITS_PER_BYTE];
-	bit = (byte >> (fake->tx_bit % BITS_PER_BYTE)) & 1;
-	fake->tx_bit++;
-	return bit;
-}
-
-static const struct thermmon_comm_ops thermmon_fake_ops = {
-	.reset = thermmon_fake_reset,
-	.write_bit = thermmon_fake_write_bit,
-	.read_bit = thermmon_fake_read_bit,
 };
 
 static int thermmon_read_temp_mc(const struct thermmon_comm_ops *ops,
