@@ -1,0 +1,30 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			thermmon: thermmon {
+				compatible = "ofir,thermmon";
+				pinctrl-names = "default";
+				pinctrl-0 = <&thermmon_pins>;
+				data-gpios = <&gpio 4 2>;
+				status = "okay";
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&gpio>;
+		__overlay__ {
+			thermmon_pins: thermmon_pins {
+				brcm,pins = <4>;
+				brcm,function = <0>;	/* input */
+				brcm,pull = <0>;	/* no internal pull */
+			};
+		};
+	};
+};

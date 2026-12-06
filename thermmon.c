@@ -12,6 +12,9 @@
 #include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
+#include <linux/platform_device.h>
+#include <linux/of.h>
+#include <linux/gpio/consumer.h>
 
 #define THERMMON_DEV_COUNT 1
 #define THERMMON_FIRST_MINOR 0
@@ -306,11 +309,19 @@ static const struct file_operations thermmon_fops = {
 	.read = thermmon_read,
 };
 
-static int __init thermmon_init(void)
+static int thermmon_probe(struct platform_device *pdev)
 {
+	struct gpio_desc *data;
 	int res;
 	struct device *dev;
 
+	data = devm_gpiod_get(&pdev->dev, "data", GPIOD_OUT_HIGH_OPEN_DRAIN);
+	if (IS_ERR(data)) {
+		res = PTR_ERR(data);
+		pr_err("devm_gpiod_get failed: %d\n", res);
+		return res;
+	}
+	pr_info("pin received\n");
 	thermmon_fake_init(&thermmon_fake_dev);
 	thermmon_ops = &thermmon_fake_ops;
 	thermmon_ctx = &thermmon_fake_dev;
@@ -355,7 +366,7 @@ err_unregister_region:
 	return res;
 }
 
-static void __exit thermmon_exit(void)
+static void thermmon_remove(struct platform_device *pdev)
 {
 	device_destroy(thermmon_class, thermmon_dev);
 	class_destroy(thermmon_class);
@@ -364,8 +375,21 @@ static void __exit thermmon_exit(void)
 	pr_info("unloaded\n");
 }
 
-module_init(thermmon_init);
-module_exit(thermmon_exit);
+static const struct of_device_id thermmon_of_match[] = {
+	{ .compatible = "ofir,thermmon" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, thermmon_of_match);
+
+static struct platform_driver thermmon_driver = {
+	.probe = thermmon_probe,
+	.remove = thermmon_remove,
+	.driver = {
+		.name = THERMMON_NAME,
+		.of_match_table = thermmon_of_match,
+	},
+};
+module_platform_driver(thermmon_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Ofir");
