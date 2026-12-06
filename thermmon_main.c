@@ -234,11 +234,13 @@ static ssize_t thermmon_read(struct file *f, char __user *buffer,
 
 	if (*pos > 0)
 		return 0;
-	if (!thermmon_ops)
-		return -ENODEV;
 	ret_val = mutex_lock_interruptible(&thermmon_lock);
 	if (ret_val)
 		return ret_val;
+	if (!thermmon_ops) {
+		mutex_unlock(&thermmon_lock);
+		return -ENODEV;
+	}
 	ret_val = thermmon_read_temp_mc(thermmon_ops, thermmon_ctx, &temp_mc);
 	mutex_unlock(&thermmon_lock);
 	if (ret_val != 0) {
@@ -255,26 +257,12 @@ static const struct file_operations thermmon_fops = {
 	.read = thermmon_read,
 };
 
-static int thermmon_probe(struct platform_device *pdev)
+static int thermmon_chardev_create(const struct thermmon_comm_ops *ops,
+				   void *ctx)
 {
-	struct gpio_desc *data;
-	int res;
-	struct thermmon_gpio *gpio;
 	struct device *dev;
+	int res;
 
-	data = devm_gpiod_get(&pdev->dev, "data", GPIOD_OUT_HIGH_OPEN_DRAIN);
-	if (IS_ERR(data)) {
-		res = PTR_ERR(data);
-		pr_err("devm_gpiod_get failed: %d\n", res);
-		return res;
-	}
-	pr_info("pin received\n");
-	gpio = devm_kzalloc(&pdev->dev, sizeof(*gpio), GFP_KERNEL);
-	if (!gpio)
-		return -ENOMEM;
-	gpio->data = data;
-	thermmon_ops = &thermmon_gpio_ops;
-	thermmon_ctx = gpio;
 	res = alloc_chrdev_region(&thermmon_dev, THERMMON_FIRST_MINOR,
 				  THERMMON_DEV_COUNT, THERMMON_NAME);
 	if (res < 0) {
@@ -296,18 +284,22 @@ static int thermmon_probe(struct platform_device *pdev)
 		goto err_cdev_del;
 	}
 
+	thermmon_ops = ops;
+	thermmon_ctx = ctx;
 	dev = device_create(thermmon_class, NULL, thermmon_dev,
 			    NULL, THERMMON_NAME);
 	if (IS_ERR(dev)) {
 		res = PTR_ERR(dev);
 		pr_err("device_create failed: %d\n", res);
-		goto err_class_destroy;
+		goto err_clear_ops;
 	}
 
 	pr_info("loaded\n");
 	return 0;
 
-err_class_destroy:
+err_clear_ops:
+	thermmon_ops = NULL;
+	thermmon_ctx = NULL;
 	class_destroy(thermmon_class);
 err_cdev_del:
 	cdev_del(&thermmon_cdev);
@@ -316,13 +308,45 @@ err_unregister_region:
 	return res;
 }
 
-static void thermmon_remove(struct platform_device *pdev)
+static void thermmon_chardev_destroy(void)
 {
 	device_destroy(thermmon_class, thermmon_dev);
+
+	mutex_lock(&thermmon_lock);
+	thermmon_ops = NULL;
+	thermmon_ctx = NULL;
+	mutex_unlock(&thermmon_lock);
+
 	class_destroy(thermmon_class);
 	cdev_del(&thermmon_cdev);
 	unregister_chrdev_region(thermmon_dev, THERMMON_DEV_COUNT);
 	pr_info("unloaded\n");
+}
+
+static int thermmon_probe(struct platform_device *pdev)
+{
+	struct gpio_desc *data;
+	struct thermmon_gpio *gpio;
+	int res;
+
+	data = devm_gpiod_get(&pdev->dev, "data", GPIOD_OUT_HIGH_OPEN_DRAIN);
+	if (IS_ERR(data)) {
+		res = PTR_ERR(data);
+		pr_err("devm_gpiod_get failed: %d\n", res);
+		return res;
+	}
+	pr_info("pin received\n");
+	gpio = devm_kzalloc(&pdev->dev, sizeof(*gpio), GFP_KERNEL);
+	if (!gpio)
+		return -ENOMEM;
+	gpio->data = data;
+
+	return thermmon_chardev_create(&thermmon_gpio_ops, gpio);
+}
+
+static void thermmon_remove(struct platform_device *pdev)
+{
+	thermmon_chardev_destroy();
 }
 
 static const struct of_device_id thermmon_of_match[] = {
