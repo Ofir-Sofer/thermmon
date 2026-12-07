@@ -8,9 +8,9 @@ character device. The module only takes measurements; acting on them
 
 ## Status
 
-Work in progress. The driver reads a real DS18B20 on a Raspberry Pi 5.
+Working. The driver reads a real DS18B20 on a Raspberry Pi 5.
 
-Working:
+Implemented:
 - Platform driver bound to a device tree overlay, which supplies the GPIO pin
 - Character device `/dev/thermmon`, created automatically (device class)
 - Clean probe/remove, with error unwinding on every step
